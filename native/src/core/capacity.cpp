@@ -127,7 +127,7 @@ DeviceSample sample_device_detail(int device, std::size_t owned_bytes, bool is_u
   if (is_uma) {
     const os::HostMemInfo host = os::host_mem_info();
     host_total = host.total_bytes;
-    host_available = os::k_is_windows ? 0 : host.available_bytes;
+    host_available = (os::k_is_linux && !os::is_wsl()) ? host.effective_available_bytes() : 0;
   }
   return {
       .reading = observe_device_reading(DeviceObservationInput{
