@@ -23,6 +23,7 @@ struct DeviceObservationInput {
   std::size_t default_mempool_reserved_bytes = 0;
   bool is_unified_memory = false;
   std::size_t host_total_ram_bytes = 0;
+  std::size_t host_available_ram_bytes = 0;
 };
 
 admission::Reading observe_device_reading(const DeviceObservationInput& in) noexcept;

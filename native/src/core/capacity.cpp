@@ -123,7 +123,12 @@ DeviceSample sample_device_detail(int device, std::size_t owned_bytes, bool is_u
   const DeviceVramInfo info = query_vram_locked(device);
   const auto nvml_free = nvml_free_bytes(device);
   const std::size_t reported_free = nvml_free ? std::min(info.free_bytes, *nvml_free) : info.free_bytes;
-  const std::size_t host_total = is_uma ? os::host_mem_info().total_bytes : 0;
+  std::size_t host_total = 0, host_available = 0;
+  if (is_uma) {
+    const os::HostMemInfo host = os::host_mem_info();
+    host_total = host.total_bytes;
+    host_available = os::k_is_windows ? 0 : host.available_bytes;
+  }
   return {
       .reading = observe_device_reading(DeviceObservationInput{
           .reported_free_bytes = reported_free,
@@ -134,6 +139,7 @@ DeviceSample sample_device_detail(int device, std::size_t owned_bytes, bool is_u
           .default_mempool_reserved_bytes = query_default_mempool_reserved_bytes(device),
           .is_unified_memory = is_uma,
           .host_total_ram_bytes = host_total,
+          .host_available_ram_bytes = host_available,
       }),
       .total_bytes = info.total_bytes,
   };

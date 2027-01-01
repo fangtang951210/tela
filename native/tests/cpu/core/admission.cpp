@@ -503,6 +503,74 @@ void test_per_op_floor_no_cross_thread_contamination() {
   ledger.verify();
 }
 
+void test_uma_reclaimable_page_cache_free() {
+  constexpr std::size_t k_gib = std::size_t(1) << 30;
+  constexpr std::size_t k_mib = std::size_t(1) << 20;
+  constexpr std::size_t total = 121 * k_gib + 614 * k_mib;
+  constexpr std::size_t reported = 32 * k_gib + 102 * k_mib;
+  constexpr std::size_t host_available = 119 * k_gib + 102 * k_mib;
+
+  // DGX Spark (GB10): cudaMemGetInfo free tracks MemFree while checkpoint shards sit in reclaimable page cache.
+  const Reading gb10 = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .is_unified_memory = true,
+      .host_total_ram_bytes = total,
+      .host_available_ram_bytes = host_available,
+  });
+  require(gb10.free_bytes == host_available && gb10.cap_bytes == std::optional<std::size_t>(total),
+          "UMA free_bytes follows host MemAvailable above the MemFree-tracked cudaMemGetInfo reading");
+
+  const Reading gb10_owned = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .owned_bytes = 16 * k_gib,
+      .is_unified_memory = true,
+      .host_total_ram_bytes = total,
+      .host_available_ram_bytes = host_available,
+  });
+  require(gb10_owned.free_bytes == 105 * k_gib + 614 * k_mib && gb10_owned.used_bytes == 16 * k_gib,
+          "UMA MemAvailable reading still clamps to cap_bytes minus owned_bytes");
+
+  Ledger ledger({{k_gpu0, Account{.free_bytes = gb10.free_bytes, .cap_bytes = gb10.cap_bytes}, true, true},
+                  {k_ram, Account{.free_bytes = host_available, .cap_bytes = total}}});
+  require(static_cast<bool>(ledger.reserve(std::array{Amount{k_gpu0, 96 * k_gib}})),
+          "UMA ledger admits 96 GiB that the 32.1 GiB cudaMemGetInfo reading would refuse");
+
+  const Reading discrete = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .host_available_ram_bytes = host_available,
+  });
+  require(discrete.free_bytes == reported && discrete.cap_bytes == std::optional<std::size_t>(total),
+          "discrete GPU free_bytes ignores host_available_ram_bytes");
+
+  const Reading clamped = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .is_unified_memory = true,
+      .host_total_ram_bytes = total,
+      .host_available_ram_bytes = 200 * k_gib,
+  });
+  require(clamped.free_bytes == total, "UMA free_bytes clamps to total_bytes when host MemAvailable exceeds it");
+
+  const Reading no_host_reading = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .is_unified_memory = true,
+      .host_total_ram_bytes = total,
+  });
+  require(no_host_reading.free_bytes == reported, "UMA without a host reading keeps reported_free_bytes");
+
+  const Reading host_lower = cuda::observe_device_reading({
+      .reported_free_bytes = reported,
+      .total_bytes = total,
+      .is_unified_memory = true,
+      .host_available_ram_bytes = 16 * k_gib,
+  });
+  require(host_lower.free_bytes == reported, "UMA keeps reported_free_bytes when host MemAvailable is lower");
+}
+
 void test_observe_device_reading_and_classifiers() {
   constexpr std::size_t k_gib = std::size_t(1) << 30;
   constexpr std::size_t k_mib = std::size_t(1) << 20;
@@ -599,5 +667,6 @@ int main() {
     test_scoped_verify_opaque_isolation_and_gate_upgrade();
     test_per_op_floor_no_cross_thread_contamination();
     test_observe_device_reading_and_classifiers();
+    test_uma_reclaimable_page_cache_free();
   });
 }

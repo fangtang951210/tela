@@ -166,6 +166,10 @@ void refresh_disk_memory(const std::filesystem::path& dir) {
 }  // namespace
 
 admission::Reading observe_device_reading(const DeviceObservationInput& in) noexcept {
+  const std::size_t reported_free =
+      in.is_unified_memory && in.host_available_ram_bytes > in.reported_free_bytes
+          ? std::min(in.host_available_ram_bytes, in.total_bytes)
+          : in.reported_free_bytes;
   const std::size_t pool_reserved = vram::sat_add(in.graph_pool_reserved_bytes, in.default_mempool_reserved_bytes);
   const std::size_t owned_plus_pools = vram::sat_add(in.owned_bytes, pool_reserved);
   const std::size_t observed_used = std::max(in.nvml_process_usage_bytes.value_or(0), owned_plus_pools);
@@ -174,7 +178,7 @@ admission::Reading observe_device_reading(const DeviceObservationInput& in) noex
                               : in.total_bytes;
   const std::size_t remaining = vram::sat_sub(cap, std::max(in.owned_bytes, observed_used));
   return admission::Reading{
-      .free_bytes = std::min(in.reported_free_bytes, remaining),
+      .free_bytes = std::min(reported_free, remaining),
       .cap_bytes = cap,
       .used_bytes = observed_used,
   };
